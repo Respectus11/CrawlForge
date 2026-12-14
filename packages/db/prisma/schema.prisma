@@ -1,0 +1,103 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+enum TaskStatus {
+  QUEUED
+  ACTIVE
+  COMPLETED
+  FAILED
+  DEAD_LETTER
+}
+
+model CrawlJob {
+  id                 String            @id @default(uuid())
+  name               String
+  status             JobStatus         @default(PENDING)
+  seedUrls           String[]
+  maxDepth           Int               @default(1)
+  maxPages           Int               @default(100)
+  rateLimitPerSecond Float             @default(2)
+  maxRetries         Int               @default(3)
+  followLinksSelector String?
+  extractSelectors   Json
+  totalQueued        Int               @default(0)
+  totalCompleted     Int               @default(0)
+  totalFailed        Int               @default(0)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  tasks              CrawlTask[]
+  records            ExtractedRecord[]
+  deadLetters        DeadLetterTask[]
+}
+
+model CrawlTask {
+  id           String     @id @default(uuid())
+  jobId        String
+  parentTaskId String?
+  url          String
+  domain       String
+  depth        Int        @default(0)
+  status       TaskStatus @default(QUEUED)
+  attempts     Int        @default(0)
+  durationMs   Int?
+  lastError    String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  job          CrawlJob         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  parentTask   CrawlTask?       @relation("TaskDag", fields: [parentTaskId], references: [id])
+  childTasks   CrawlTask[]      @relation("TaskDag")
+  deadLetters  DeadLetterTask[]
+
+  @@unique([jobId, url])
+  @@index([jobId, status])
+  @@index([domain])
+}
+
+model ExtractedRecord {
+  id          String   @id @default(uuid())
+  jobId       String
+  taskId      String
+  url         String
+  domain      String
+  contentHash String
+  data        Json
+  createdAt   DateTime @default(now())
+
+  job         CrawlJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, contentHash])
+  @@index([jobId, createdAt])
+}
+
+model DeadLetterTask {
+  id         String   @id @default(uuid())
+  jobId      String
+  taskId     String
+  url        String
+  domain     String
+  httpStatus Int?
+  error      String
+  attempts   Int
+  replayed   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  job        CrawlJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  task       CrawlTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, replayed])
+}
